@@ -746,6 +746,8 @@ function initCore(){
 /* ================= 模型启动 ================= */
 function startModel(model){
   try{
+    // 先摘掉当前活动模型：主循环据此暂停对旧内核的访问，避免重建间隙读到半初始化状态
+    currentModel=null; emuRunning=false; setRunUi();
     // 切换机型前先摘除 GUI：避免旧调试窗口在核心重建间隙渲染导致越界/卡死
     if(guiAttached){
       try{core('casioemu_core_gui_detach')}catch(e){}
@@ -759,6 +761,8 @@ function startModel(model){
       }
       const idle=document.getElementById('guiIdle');if(idle)idle.style.display='';
     }
+    // 彻底复位旧内核（清空帧缓冲/状态/回调表），再初始化新机型，避免二次载入残留状态越界
+    try{core('casioemu_core_shutdown')}catch(e){}
     // EPS 状态指示器 + 配置
     if(model.eps){
       const packed=new Int32Array(model.cfg.status_indicators.map(s=>(s.byte_offset<<8)|s.bit));
