@@ -710,6 +710,7 @@ function readPtr(ptr,len){return Module.HEAPU8.slice(ptr,ptr+len)}
 
 /* ================= 状态 ================= */
 let emuRunning=false;      // 主循环运行中（前端视角）
+let coreBusy=false;        // 正在重建/切换机型，主循环暂停触碰内核
 let guiAttached=false,guiW=0,guiH=0;
 let lcdScale=2,lcdW=0,lcdH=0;
 let pressedButtons=new Set();
@@ -745,6 +746,7 @@ function initCore(){
 
 /* ================= 模型启动 ================= */
 function startModel(model){
+  coreBusy=true;
   try{
     // 先摘掉当前活动模型：主循环据此暂停对旧内核的访问，避免重建间隙读到半初始化状态
     currentModel=null; emuRunning=false; setRunUi();
@@ -820,6 +822,8 @@ function startModel(model){
   }catch(e){
     console.error(e);
     toast(T('imp_fail')+': '+e.message,'err');
+  }finally{
+    coreBusy=false;
   }
 }
 function kbdVariant(name){ // 对应 Keyboard.cpp 的双重绑定
@@ -875,7 +879,7 @@ function updateFrameOnce(){
   if(w!==lcdW||h!==lcdH){lcdW=w;lcdH=h;sizeLcdCanvas()}
   const ptr=core('casioemu_core_frame_ptr');
   if(!ptr)return;
-  if(!lcdImgData||lcdImgData.width!==w)lcdImgData=lcdCtx.createImageData(w,h);
+  if(!lcdImgData||lcdImgData.width!==w||lcdImgData.height!==h)lcdImgData=lcdCtx.createImageData(w,h);
   lcdImgData.data.set(Module.HEAPU8.subarray(ptr,ptr+w*h*4));
   // 合成到显示画布（透明区域透出 LCD 底色）
   const tmp=lcdTmp;tmp.width=w;tmp.height=h;
@@ -2353,7 +2357,7 @@ function computeGuiInterval(){
 }
 function mainLoop(ts){
   requestAnimationFrame(mainLoop);
-  if(!coreReady||!currentModel)return;
+  if(!coreReady||!currentModel||coreBusy)return;
   if(ts-lastRefreshT>=refreshMs){ // 按设置刷新间隔节流（LCD + GUI）
     lastRefreshT=ts;
     try{core('casioemu_core_update_frame')}catch(e){return}
@@ -2361,8 +2365,8 @@ function mainLoop(ts){
     if(w<=0||h<=0)return;
     if(w!==lcdW||h!==lcdH){lcdW=w;lcdH=h;sizeLcdCanvas()}
     const ptr=core('casioemu_core_frame_ptr');
-    // 保证缓冲已就绪（首次帧可能早于 updateFrameOnce）
-    if(!lcdImgData)lcdImgData=lcdCtx.createImageData(w,h);
+    // 保证缓冲已就绪（首次帧可能早于 updateFrameOnce）；尺寸变化时必须重建，否则 set 越界
+    if(!lcdImgData||lcdImgData.width!==w||lcdImgData.height!==h)lcdImgData=lcdCtx.createImageData(w,h);
     if(ptr&&lcdImgData){
       lcdImgData.data.set(Module.HEAPU8.subarray(ptr,ptr+w*h*4));
       const tmp=lcdTmp;const tctx=tmp.getContext('2d');
@@ -2383,7 +2387,7 @@ function mainLoop(ts){
     if(guiAttached&&ts-lastGuiT>=guiFpsInterval){lastGuiT=ts;renderGui()}
   }
   // 周期轮询（不随刷新间隔变慢）
-  if(ts-lastPollT>400){
+  if(!coreBusy && ts-lastPollT>400){
     lastPollT=ts;
     try{pollQr()}catch(e){}
     try{pollIme()}catch(e){}
