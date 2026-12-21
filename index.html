@@ -1202,7 +1202,7 @@ let guiCtx=null,guiImg=null;
 let guiTarget='panel'; // 'panel' 内嵌 | 'modal' 全屏
 function guiCanvasEl(){return guiTarget==='modal'?$('guiCanvasFull'):$('guiCanvas')}
 function modalOpen(){const m=$('guiModal');return m&&m.classList.contains('open')}
-function attachGui(){
+function attachGui(retry=true){
   if(!currentModel||!coreReady){toast('请先导入并运行模型','warn');return false}
   // 全屏模式下优先使用全屏画布（尺寸更大）
   const useModal=modalOpen();
@@ -1213,6 +1213,12 @@ function attachGui(){
   if((rect.width<32||rect.height<32)){
     const other=useModal?$('guiCanvas'):$('guiCanvasFull');
     if(other){const r2=other.getBoundingClientRect();if(r2.width>=32&&r2.height>=32){guiTarget=useModal?'panel':'modal';cv=other;rect=r2}}
+  }
+  // 两个画布都不可见（布局未完成/面板隐藏）：不把内核挂到 0 尺寸空画布，避免帧缓冲尺寸错配导致连续渲染失败；延时重试一次等待布局
+  if(rect.width<32||rect.height<32){
+    guiAttached=false;guiFailCount=0;
+    if(retry){setTimeout(()=>attachGui(false),150)}
+    return false;
   }
   const dpr=Math.min(window.devicePixelRatio||1,2);
   guiW=Math.min(2048,Math.max(320,Math.round((rect.width||640)*dpr)));
@@ -1278,8 +1284,8 @@ window.addEventListener('orientationchange',()=>setTimeout(relayout,280));
     const toXY=e=>{const r=cv.getBoundingClientRect();return[(e.clientX-r.left)*(cv.width/r.width),(e.clientY-r.top)*(cv.height/r.height)]};
     cv.addEventListener('pointerdown',e=>{guiFocus=true;try{cv.setPointerCapture(e.pointerId)}catch(_){}
       const[x,y]=toXY(e);core('casioemu_core_gui_pointer',['double','double','number','number'],[x,y,e.button,1],'number');
-      // 手机适配：在用户手势内把焦点交给隐藏输入框，便于系统弹出软键盘（异步 focus 常被手机浏览器拦截）
-      if(mobileImeEnabled&&guiNeedsKeyboard()&&!imeActive){ime.focus({preventScroll:true})}});
+      // 手机适配：在用户手势内先把焦点交给隐藏输入框（手机浏览器会拦截手势栈之外的异步 focus）；焦点是否保持由 pollIme 按内核 WantTextInput 判定
+      if(mobileImeEnabled){ime.focus({preventScroll:true})}});
     cv.addEventListener('pointermove',e=>{if(e.buttons===0&&e.pointerType!=='mouse')return;const[x,y]=toXY(e);core('casioemu_core_gui_pointer',['double','double','number','number'],[x,y,-1,0],'number')});
     cv.addEventListener('pointerup',e=>{const[x,y]=toXY(e);core('casioemu_core_gui_pointer',['double','double','number','number'],[x,y,e.button,0],'number')});
     cv.addEventListener('wheel',e=>{e.preventDefault();
@@ -1300,7 +1306,7 @@ function renderGui(){
       const len=core('casioemu_core_gui_frame_len');
       if(!ptr||!len){guiFailCount++;ok=false}
       else{
-        if(!guiImg||guiImg.width!==guiW)guiImg=guiCtx.createImageData(guiW,guiH);
+        if(!guiImg||guiImg.width!==guiW||guiImg.height!==guiH)guiImg=guiCtx.createImageData(guiW,guiH);
         guiImg.data.set(Module.HEAPU8.subarray(ptr,ptr+len));
         guiCtx.putImageData(guiImg,0,0);
         ok=true;
@@ -1308,7 +1314,7 @@ function renderGui(){
     }
   }catch(e){guiFailCount++}
   if(ok)guiFailCount=0;
-  else if(guiFailCount>=3){ // 连续失败：自动摘除 GUI，模拟器主体不受影响
+  else if(guiFailCount>=5){ // 连续失败：自动摘除 GUI，模拟器主体不受影响
     detachGui();
     toast('调试板已自动关闭（核心渲染失败）','warn');
   }
@@ -2334,8 +2340,13 @@ $('btnGuiFull').onclick=()=>{
 };
 $('btnGuiClose').onclick=()=>{
   $('guiModal').classList.remove('open');
-  // 关闭全屏时，若原本是内嵌模式则重新挂载到内嵌画布
-  if(guiAttached&&guiTarget==='modal'){setTimeout(()=>{if(currentModel){guiTarget='panel';attachGui()}},60)}
+  if(window.innerWidth<=760){
+    // 手机窄屏：右侧面板隐藏，关闭即彻底摘除；不延时重挂空面板，避免二次打开时帧缓冲/画布状态抖动导致连续渲染失败
+    detachGui();
+  }else if(guiAttached&&guiTarget==='modal'){
+    // 宽屏：关闭全屏后重新挂载到内嵌画布
+    setTimeout(()=>{if(currentModel){guiTarget='panel';attachGui()}},60);
+  }
 };
 $('btnGuiResize').onclick=()=>{if(currentModel)attachGui()};
 $('btnKbd').onclick=()=>{
