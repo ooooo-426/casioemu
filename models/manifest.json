@@ -9,21 +9,48 @@
       "dir": "models/fx-82esplus2",
       "description": "卡西欧 fx-82ES PLUS 二代 · 面板/配置/ROM",
       "files": [
-        {
-          "name": "config.json",
-          "required": true,
-          "desc": "机型配置（按钮/贴图/布局）"
-        },
-        {
-          "name": "rom.bin",
-          "required": true,
-          "desc": "ROM 固件镜像"
-        },
-        {
-          "name": "interface.png",
-          "required": true,
-          "desc": "计算器界面贴图"
-        }
+        { "name": "config.json", "required": true, "desc": "机型配置（按钮/贴图/布局）" },
+        { "name": "rom.bin", "required": true, "desc": "ROM 固件镜像" },
+        { "name": "interface.png", "required": true, "desc": "计算器界面贴图" }
+      ],
+      "flat": true
+    },
+    {
+      "id": "fx-991cnx-VerC",
+      "name": "fx-991CN X VerC",
+      "dir": "models/fx-991cnx-VerC",
+      "description": "卡西欧 fx-991CN X 中文版 · VerC 固件",
+      "files": [
+        { "name": "config.json", "required": true, "desc": "机型配置（按钮/贴图/布局）" },
+        { "name": "rom.bin", "required": true, "desc": "ROM 固件镜像" },
+        { "name": "interface.png", "required": true, "desc": "计算器界面贴图" },
+        { "name": "ram.dmp", "required": false, "desc": "初始 RAM 状态" }
+      ],
+      "flat": true
+    },
+    {
+      "id": "fx-991cnx-VerF",
+      "name": "fx-991CN X VerF",
+      "dir": "models/fx-991cnx-VerF",
+      "description": "卡西欧 fx-991CN X 中文版 · VerF 固件（面板沿用 VerC）",
+      "files": [
+        { "name": "config.json", "required": true, "desc": "机型配置（按钮/贴图/布局）" },
+        { "name": "rom.bin", "required": true, "desc": "ROM 固件镜像" },
+        { "name": "interface.png", "required": true, "desc": "计算器界面贴图" },
+        { "name": "ram.dmp", "required": false, "desc": "初始 RAM 状态" }
+      ],
+      "flat": true
+    },
+    {
+      "id": "fx-991cncw",
+      "name": "fx-991CN CW",
+      "dir": "models/fx-991cncw",
+      "description": "卡西欧 fx-991CN CW 中文版 · 固件",
+      "files": [
+        { "name": "config.json", "required": true, "desc": "机型配置（按钮/贴图/布局）" },
+        { "name": "rom.bin", "required": true, "desc": "ROM 固件镜像" },
+        { "name": "interface.png", "required": true, "desc": "计算器界面贴图" },
+        { "name": "ram.dmp", "required": false, "desc": "初始 RAM 状态" }
       ],
       "flat": true
     }
