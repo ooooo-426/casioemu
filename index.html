@@ -1273,6 +1273,8 @@ window.addEventListener('orientationchange',()=>setTimeout(relayout,280));
 (function guiPointer(){
   function bind(cv){
     if(!cv)return;
+    cv.tabIndex=-1; // 画布自身不持焦，避免夺走隐藏输入框焦点导致软键盘收回
+    cv.addEventListener('focus',()=>{if(document.activeElement===cv)cv.blur()});
     const toXY=e=>{const r=cv.getBoundingClientRect();return[(e.clientX-r.left)*(cv.width/r.width),(e.clientY-r.top)*(cv.height/r.height)]};
     cv.addEventListener('pointerdown',e=>{guiFocus=true;try{cv.setPointerCapture(e.pointerId)}catch(_){}
       const[x,y]=toXY(e);core('casioemu_core_gui_pointer',['double','double','number','number'],[x,y,e.button,1],'number');
@@ -1347,21 +1349,40 @@ document.addEventListener('keyup',e=>{
 
 /* ================= IME（GUI 中文输入） ================= */
 const ime=$('imeInput');
-let imeActive=false,imeComposing=false;
+let imeActive=false,imeComposing=false,imeHideCount=0;
+const IME_HIDE_THRESHOLD=3; // 连续 N 次轮询确认不需要输入才收起键盘，消除帧间抖动导致“刚弹出就消失”
+function imePosition(x,y){
+  const cv=guiCanvasEl();const r=cv.getBoundingClientRect();
+  ime.style.left=(r.left+x*cv.width/guiW)+'px';
+  ime.style.top=(r.top+y*cv.height/guiH)+'px';
+}
 function pollIme(){
   if(!mobileImeEnabled){ // 手机适配关闭：收起键盘、不跟随内核文本框
     if(imeActive){ime.style.pointerEvents='none';ime.blur();imeActive=false}
-    return;
+    imeHideCount=0;return;
   }
   if(!coreReady||!guiAttached)return;
-  let vis=0,x=0,y=0,lh=20;
-  try{vis=core('casioemu_core_gui_ime_visible');x=core('casioemu_core_gui_ime_x',[],[] ,'double');y=core('casioemu_core_gui_ime_y',[],[] ,'double');lh=core('casioemu_core_gui_ime_line_height',[],[] ,'double')}catch(e){return}
-  if(vis&&!imeActive){
-    const cv=guiCanvasEl();const r=cv.getBoundingClientRect();
-    ime.style.left=(r.left+x*cv.width/guiW)+'px';
-    ime.style.top=(r.top+y*cv.height/guiH)+'px';
-    ime.style.pointerEvents='auto';ime.focus({preventScroll:true});imeActive=true;
-  }else if(!vis&&imeActive){ime.style.pointerEvents='none';ime.blur();imeActive=false}
+  let want=0,vis=0,x=0,y=0,lh=20;
+  try{
+    want=core('casioemu_core_gui_want_text_input');
+    vis=core('casioemu_core_gui_ime_visible');
+    x=core('casioemu_core_gui_ime_x',[],[] ,'double');
+    y=core('casioemu_core_gui_ime_y',[],[] ,'double');
+    lh=core('casioemu_core_gui_ime_line_height',[],[] ,'double');
+  }catch(e){return}
+  if(want){
+    imeHideCount=0;
+    ime.style.pointerEvents='auto';
+    if(document.activeElement!==ime){ // 焦点被夺走时重新补焦，保证软键盘不无故收回
+      imePosition(x,y);ime.focus({preventScroll:true});
+    }else if(vis){imePosition(x,y)} // 已持焦：跟随输入框新坐标
+    imeActive=true;
+  }else{
+    imeHideCount++;
+    if(imeActive&&imeHideCount>=IME_HIDE_THRESHOLD){ // 防抖延迟收起，避免单次上报不可见就误关键盘
+      ime.style.pointerEvents='none';ime.blur();imeActive=false;
+    }
+  }
 }
 function imeFlush(){
   const v=ime.value;
