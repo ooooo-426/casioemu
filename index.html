@@ -715,7 +715,7 @@ function readPtr(ptr,len){return Module.HEAPU8.slice(ptr,ptr+len)}
 /* ================= 状态 ================= */
 let emuRunning=false;      // 主循环运行中（前端视角）
 let coreBusy=false;        // 正在重建/切换机型，主循环暂停触碰内核
-let guiAttached=false,guiW=0,guiH=0;
+let guiAttached=false,guiW=0,guiH=0,guiAttachRetries=0;
 let lcdScale=2,lcdW=0,lcdH=0;
 let pressedButtons=new Set();
 let guiFocus=false;        // 最后一次交互在 GUI 上
@@ -1214,10 +1214,12 @@ function attachGui(retry=true){
     const other=useModal?$('guiCanvas'):$('guiCanvasFull');
     if(other){const r2=other.getBoundingClientRect();if(r2.width>=32&&r2.height>=32){guiTarget=useModal?'panel':'modal';cv=other;rect=r2}}
   }
-  // 两个画布都不可见（布局未完成/面板隐藏）：不把内核挂到 0 尺寸空画布，避免帧缓冲尺寸错配导致连续渲染失败；延时重试一次等待布局
+  // 两个画布都不可见（布局未完成/面板隐藏）：不把内核挂到 0 尺寸空画布，避免帧缓冲尺寸错配导致连续渲染失败；延时多轮重试等待布局完成
   if(rect.width<32||rect.height<32){
     guiAttached=false;guiFailCount=0;
-    if(retry){setTimeout(()=>attachGui(false),150)}
+    guiAttachRetries++;
+    if(retry&&guiAttachRetries<5){setTimeout(()=>attachGui(),150)}
+    else guiAttachRetries=0;
     return false;
   }
   const dpr=Math.min(window.devicePixelRatio||1,2);
@@ -1226,6 +1228,13 @@ function attachGui(retry=true){
   cv.width=guiW;cv.height=guiH;
   guiCtx=cv.getContext('2d');
   const rc=core('casioemu_core_gui_attach',['number','number'],[guiW,guiH],'number');
+  if(rc!==0){ // 内核未就绪/机型未载入：不挂空画布，延时重试
+    guiAttached=false;guiFailCount=0;guiAttachRetries++;
+    if(retry&&guiAttachRetries<5){setTimeout(()=>attachGui(),150)}
+    else guiAttachRetries=0;
+    return false;
+  }
+  guiAttachRetries=0;
   guiAttached=true;
   guiFailCount=0;
   guiImg=null;
@@ -1285,7 +1294,11 @@ window.addEventListener('orientationchange',()=>setTimeout(relayout,280));
     cv.addEventListener('pointerdown',e=>{guiFocus=true;try{cv.setPointerCapture(e.pointerId)}catch(_){}
       const[x,y]=toXY(e);core('casioemu_core_gui_pointer',['double','double','number','number'],[x,y,e.button,1],'number');
       // 手机适配：在用户手势内先把焦点交给隐藏输入框（手机浏览器会拦截手势栈之外的异步 focus）；焦点是否保持由 pollIme 按内核 WantTextInput 判定
-      if(mobileImeEnabled){ime.focus({preventScroll:true})}});
+      if(mobileImeEnabled){
+        ime.style.pointerEvents='auto';
+        ime.focus({preventScroll:true});
+        requestAnimationFrame(()=>{if(document.activeElement!==ime)ime.focus({preventScroll:true})});
+      }});
     cv.addEventListener('pointermove',e=>{if(e.buttons===0&&e.pointerType!=='mouse')return;const[x,y]=toXY(e);core('casioemu_core_gui_pointer',['double','double','number','number'],[x,y,-1,0],'number')});
     cv.addEventListener('pointerup',e=>{const[x,y]=toXY(e);core('casioemu_core_gui_pointer',['double','double','number','number'],[x,y,e.button,0],'number')});
     cv.addEventListener('wheel',e=>{e.preventDefault();
@@ -1407,10 +1420,15 @@ ime.addEventListener('input',()=>{
 ime.addEventListener('keydown',e=>{
   e.stopPropagation(); // 不落到 document 路由
   if(imeComposing)return;
-  if(e.key==='Enter'){core('casioemu_core_gui_key',['number','number','number','number','number','number'],[13,1,0,0,0,0],'number');
-    core('casioemu_core_gui_key',['number','number','number','number','number','number'],[13,0,0,0,0,0],'number');e.preventDefault()}
-  if(e.key==='Escape'){core('casioemu_core_gui_key',['number','number','number','number','number','number'],[27,1,0,0,0,0],'number');
-    core('casioemu_core_gui_key',['number','number','number','number','number','number'],[27,0,0,0,0,0],'number');e.preventDefault()}
+  const sdl=domKeyToSDL(e);
+  const mods=[e.ctrlKey?1:0,e.shiftKey?1:0,e.altKey?1:0,e.metaKey?1:0];
+  // 可打印字符由 input 事件经 imeFlush 送 gui_text；这里只处理编辑/控制键，避免字符翻倍
+  const ctrlKeys=[8,9,13,27,127,SDLK.UP,SDLK.DOWN,SDLK.LEFT,SDLK.RIGHT,SDLK.HOME,SDLK.END,SDLK.INSERT,SDLK.PAGEUP,SDLK.PAGEDOWN];
+  if(sdl>=0&&ctrlKeys.includes(sdl)){
+    core('casioemu_core_gui_key',['number','number','number','number','number','number'],[sdl,1,...mods],'number');
+    core('casioemu_core_gui_key',['number','number','number','number','number','number'],[sdl,0,...mods],'number');
+    e.preventDefault();
+  }
 });
 
 /* ================= 剪贴板 ================= */
@@ -2388,7 +2406,7 @@ $('qrCopy').onclick=()=>{setClipboard($('qrUrl').textContent);toast('已复制',
 $('qrClose').onclick=()=>{$('qrModal').classList.remove('open')};
 
 /* ================= 主循环 ================= */
-let lastRefreshT=0,lastPollT=0,lastGuiT=0;
+let lastRefreshT=0,lastPollT=0,lastGuiT=0,lastImeT=0;
 let guiFpsInterval=100;   // 调试板刷新间隔(ms)，手机上自动降频
 function computeGuiInterval(){
   // 手机窄屏 / 全屏调试板像素多 → 降频；桌面保持流畅
@@ -2431,11 +2449,15 @@ function mainLoop(ts){
     // 调试板按自适应帧率渲染（降低手机负载）
     if(guiAttached&&ts-lastGuiT>=guiFpsInterval){lastGuiT=ts;renderGui()}
   }
+  // IME 焦点/键盘状态独立高频轮询，避免焦点被夺后补焦滞后导致键盘闪断
+  if(!coreBusy && ts-lastImeT>120){
+    lastImeT=ts;
+    try{pollIme()}catch(e){}
+  }
   // 周期轮询（不随刷新间隔变慢）
   if(!coreBusy && ts-lastPollT>400){
     lastPollT=ts;
     try{pollQr()}catch(e){}
-    try{pollIme()}catch(e){}
     try{handleFileRequests()}catch(e){}
     try{pollClipboard()}catch(e){}
     try{setStatus('stCpu',(core('casioemu_core_cpu_time')/1000).toFixed(1)+'s')}catch(e){}
